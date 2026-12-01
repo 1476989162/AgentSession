@@ -134,12 +134,12 @@ a{color:#2f8fef}</style></head><body><div class="c">
 <a href="/api/search?q=%E7%8B%90%E8%A1%A8">/api/search?q=狐表</a></p>
 </div></body></html>)HTML";
 
-// 前端页面：优先读外部文件（便于改界面不用重编译），失败则用兜底页
+// 前端页面：优先读外部文件（便于改界面不用重编译），失败则用兜底页。
+// 缓存按「文件 mtime」失效：改了 index.html 刷新浏览器即可生效，无需重启服务。
 std::string loadIndexHtml() {
     static std::string cached;
-    static bool loaded = false;
-    if (loaded) return cached;
-    loaded = true;
+    static std::string cachedPath;
+    static int64_t cachedMTime = -1;
 
     // 依次尝试三个位置：exe 同级的 web 目录、上一级的 web 目录、当前工作目录
     std::vector<std::string> candidates = {
@@ -147,15 +147,25 @@ std::string loadIndexHtml() {
         joinPath(dirNameOf(exeDir()), "web\\index.html"),
         "web\\index.html",
     };
+
     for (const auto& c : candidates) {
+        int64_t mt = fileMTimeMs(c);
+        if (mt == 0) continue;   // 文件不存在
+
+        // 同一个文件且没改过 -> 直接用缓存
+        if (c == cachedPath && mt == cachedMTime && !cached.empty()) return cached;
+
         std::string data;
         if (readFileAll(c, data) && data.size() > 200) {
             cached = std::move(data);
+            cachedPath = c;
+            cachedMTime = mt;
             return cached;
         }
     }
-    cached = kFallbackHtml;
-    return cached;
+
+    // 一个都没找到：用兜底页（不写缓存，下次仍会尝试读文件）
+    return kFallbackHtml;
 }
 
 #ifdef SB_HEADLESS

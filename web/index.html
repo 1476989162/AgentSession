@@ -377,6 +377,9 @@ function highlight(text, kw){
   if(!kw) return out;
   const words = kw.split(/\s+/).filter(Boolean).sort((a,b)=>b.length-a.length);
   for(const w of words){
+    // 先做一次不区分大小写的快速检查，没命中就跳过正则替换
+    // （大文本 / 多关键词时，正则 replace 是主要开销）
+    if(out.toLowerCase().indexOf(w.toLowerCase()) === -1) continue;
     const re = new RegExp('(' + w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&') + ')','gi');
     out = out.replace(re, '<mark>$1</mark>');
   }
@@ -555,8 +558,18 @@ async function openSession(sourceId, sessionId, filePath){
       ${d.projectPath?`<span class="proj" title="${esc(d.projectPath)}">📁 ${esc(d.projectPath)}</span>`:''}
       <span title="${esc(d.filePath)}" style="cursor:help">📄 源文件</span>`;
 
-    // 长消息折叠，避免一次性渲染几千行卡顿
-    $('#dBody').innerHTML = d.messages.map((m,i)=>{
+    // 分批 + 窗口化渲染：会话可能有上千条消息（实测最大 1001 条 / 470KB）。
+    // 一次性 innerHTML 会卡死主线程；而只分批追加，滚到底部时 DOM 仍会累积到
+    // 近 6000 个节点，后期照样卡。所以再加一层窗口化：DOM 里最多保留
+    // MAX_KEEP 条，超出的从头移除，保证节点数恒定。
+    const body = $('#dBody');
+    const CHUNK = 40;                 // 每批渲染条数
+    const MAX_KEEP = 300;             // DOM 中最多保留的条数
+    let rendered = 0;                 // 已渲染到的消息下标
+    const total = d.messages.length;
+
+    function msgHtml(i){
+      const m = d.messages[i];
       const long = m.text && m.text.length > 900;
       return `<div class="msg ${m.role}" data-i="${i}">
         <div class="mhead">
@@ -567,21 +580,87 @@ async function openSession(sourceId, sessionId, filePath){
         <div class="mtext${long?' clamp':''}">${highlight(m.text, state.kw)}</div>
         ${long?`<button class="mtoggle">展开全文（${m.text.length} 字）</button>`:''}
       </div>`;
-    }).join('');
+    }
 
-    $('#dBody').querySelectorAll('.mtoggle').forEach(btn=>{
-      btn.onclick = () => {
-        const t = btn.previousElementSibling;
-        const clamped = t.classList.toggle('clamp');
-        btn.textContent = clamped ? `展开全文` : `收起`;
-      };
-    });
+    function renderChunk(){
+      const end = Math.min(rendered + CHUNK, total);
+      const html = [];
+      for(let i = rendered; i < end; i++) html.push(msgHtml(i));
 
-    // 自动滚到第一条命中消息
+      // 插到哨兵之前（哨兵始终在末尾）
+      const sentinel = $('#dSentinel');
+      if(sentinel){
+        sentinel.insertAdjacentHTML('beforebegin', html.join(''));
+      } else {
+        body.insertAdjacentHTML('beforeend', html.join(''));
+      }
+      rendered = end;
+
+      // 窗口化：超出 MAX_KEEP 就把最早的移除，避免 DOM 无限增长
+      const msgs = body.querySelectorAll('.msg');
+      if(msgs.length > MAX_KEEP){
+        const drop = msgs.length - MAX_KEEP;
+        for(let k = 0; k < drop; k++) msgs[k].remove();
+        // 移除后补一个提示，说明上方还有内容
+        if(!$('#dTrimmed')){
+          body.insertAdjacentHTML('afterbegin',
+            `<div id="dTrimmed" style="text-align:center;padding:10px;color:var(--fg3);font-size:12.5px">
+               上方较早的消息已折叠（仅保留最近 ${MAX_KEEP} 条，共 ${total} 条）
+             </div>`);
+        }
+      }
+
+      // 哨兵：还有剩余就显示进度 + 可点按钮
+      const sn = $('#dSentinel');
+      if(rendered >= total){
+        if(sn) sn.remove();
+      } else if(!sn){
+        body.insertAdjacentHTML('beforeend',
+          `<div id="dSentinel" style="text-align:center;padding:16px">
+             <button class="icon-btn" id="dMore">继续加载（已显示 ${rendered} / ${total} 条）</button>
+           </div>`);
+        $('#dMore').onclick = () => renderChunk();
+      } else {
+        const btn = $('#dMore');
+        if(btn) btn.textContent = `继续加载（已显示 ${rendered} / ${total} 条）`;
+      }
+      bindToggles();
+    }
+
+    function bindToggles(){
+      body.querySelectorAll('.mtoggle:not([data-bound])').forEach(btn=>{
+        btn.dataset.bound = '1';
+        btn.onclick = () => {
+          const t = btn.previousElementSibling;
+          const clamped = t.classList.toggle('clamp');
+          btn.textContent = clamped ? '展开全文' : '收起';
+        };
+      });
+    }
+
+    body.innerHTML = '';
+    body.scrollTop = 0;
+    renderChunk();
+
+    // 滚动接近底部时继续加载。
+    // 注意：初次渲染 40 条撑不满容器时 scrollHeight 很小，若直接用
+    // "scrollTop + clientHeight >= scrollHeight - 200" 会立刻判定为到底，
+    // 导致一次性把上千条全渲染出来。所以要求用户真的滚动过（scrollTop > 0）。
+    body.onscroll = () => {
+      if(rendered >= total) return;
+      if(body.scrollTop <= 0) return;
+      if(body.scrollTop + body.clientHeight >= body.scrollHeight - 200){
+        renderChunk();
+      }
+    };
+
+    // 自动滚到第一条命中消息（只在前 CHUNK 条里找，避免遍历全部）
     if(state.kw){
       const kws = state.kw.split(/\s+/).filter(Boolean);
-      const hit = [...$('#dBody').querySelectorAll('.msg')].find(el=>{
-        const txt = el.querySelector('.mtext').textContent;
+      const hit = [...body.querySelectorAll('.msg')].find(el=>{
+        const t = el.querySelector('.mtext');
+        if(!t) return false;
+        const txt = t.textContent;
         return kws.every(k=>txt.toLowerCase().includes(k.toLowerCase()));
       });
       if(hit){
