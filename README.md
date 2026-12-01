@@ -30,9 +30,9 @@
 
 ## 下载即用
 
-不想编译？直接下打包好的：[**Releases → v1.0.0**](https://github.com/1476989162/AgentSession/releases/latest)
+不想编译？直接下打包好的：[**Releases → v1.0.1**](https://github.com/1476989162/AgentSession/releases/latest)
 
-1. 下载 `AgentSession-v1.0.0-win64.zip`（1.6 MB）
+1. 下载 `AgentSession-v1.0.1-win64.zip`（1.6 MB）
 2. 解压到任意目录
 3. 双击 `启动.bat`，选 `1`（网页版）或 `2`（终端版）
 
@@ -410,10 +410,10 @@ cmake --build build -j 8
 python packaging\make_package.py
 
 :: 3. 压缩
-powershell -Command "Compress-Archive -Path 'dist\AgentSession' -DestinationPath 'dist\AgentSession-v1.0.0-win64.zip' -CompressionLevel Optimal -Force"
+powershell -Command "Compress-Archive -Path 'dist\AgentSession' -DestinationPath 'dist\AgentSession-v1.0.1-win64.zip' -CompressionLevel Optimal -Force"
 
 :: 4. 发布
-gh release create v1.0.0 "dist\AgentSession-v1.0.0-win64.zip" --title "v1.0.0" --notes-file dist\RELEASE_NOTES.md
+gh release create v1.0.1 "dist\AgentSession-v1.0.1-win64.zip" --title "v1.0.1" --notes-file dist\RELEASE_NOTES.md
 ```
 
 `packaging\make_package.py` 会拒绝打包 `.idx`、`.log`、`src/`、`tests/`、`tools/`，
