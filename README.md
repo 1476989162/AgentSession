@@ -19,11 +19,11 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/tui-search.png" alt="AgentSession TUI — keyword search" width="900">
+  <img src="docs/screenshots/web-home.png" alt="AgentSession Web UI" width="900">
 </p>
 
 <p align="center">
-  <sub>终端界面（TUI）：输入关键词实时检索，命中词高亮，来源与时间一目了然</sub>
+  <sub>网页版：13 个 Agent 会话统一索引，多关键词检索 + 来源/角色/时间筛选，命中词高亮</sub>
 </p>
 
 ---
@@ -181,15 +181,34 @@ TUI 就是在终端里用字符画的界面（像 `vim`、`htop`、`lazygit` 那
 
 ### 界面预览
 
+#### 网页版
+
 <table>
 <tr>
 <td width="50%">
-<img src="docs/screenshots/tui-list.png" alt="最近会话列表">
+<img src="docs/screenshots/web-search.png" alt="网页版关键词检索">
+<br>
+<sub><b>关键词检索</b>：命中词黄色高亮，来源/角色/时间三重筛选</sub>
+</td>
+<td width="50%">
+<img src="docs/screenshots/web-detail.png" alt="网页版会话详情">
+<br>
+<sub><b>会话详情</b>：右侧抽屉展示完整对话，自动滚动到命中位置</sub>
+</td>
+</tr>
+</table>
+
+#### 终端版（TUI）
+
+<table>
+<tr>
+<td width="50%">
+<img src="docs/screenshots/tui-list.png" alt="TUI 最近会话">
 <br>
 <sub><b>最近会话</b>：来源、角色、标题、时间四列对齐，中文按双宽字符渲染</sub>
 </td>
 <td width="50%">
-<img src="docs/screenshots/tui-detail.png" alt="会话详情">
+<img src="docs/screenshots/tui-detail.png" alt="TUI 会话详情">
 <br>
 <sub><b>会话详情</b>：按「我 / AI」分段，带时间与模型名，长文自动折行</sub>
 </td>
@@ -197,13 +216,14 @@ TUI 就是在终端里用字符画的界面（像 `vim`、`htop`、`lazygit` 那
 </table>
 
 <p align="center">
-  <img src="docs/screenshots/tui-search.png" alt="关键词检索" width="900">
+  <img src="docs/screenshots/tui-search.png" alt="TUI 关键词检索" width="900">
   <br>
-  <sub><b>关键词检索</b>：命中词橙色加粗 + 下划线，标题与正文同时高亮</sub>
+  <sub><b>TUI 关键词检索</b>：命中词橙色加粗 + 下划线，标题与正文同时高亮</sub>
 </p>
 
-> 截图由 `tools/render_tui_png.py` 从程序真实输出渲染而成（非手绘），
-> 示例数据来自 `tools/make_demo_index.py` 生成的脱敏索引，不含任何真实会话内容。
+> 所有截图都用 `tools/make_demo_index.py` 生成的**脱敏演示索引**（13 个虚构会话），
+> 不含任何真实会话内容或私人路径。
+> TUI 截图由 `tools/render_tui_png.py` 从程序真实字节流渲染，非手绘。
 
 ### TUI 快捷键
 
@@ -293,8 +313,10 @@ sessions.exe --index demo.idx --snapshot ""           :: 用指定索引
 
 ### 重新生成文档截图
 
+**TUI 截图**（从程序真实输出渲染）：
+
 ```bat
-:: 1. 生成脱敏演示索引（8 个虚构会话）
+:: 1. 生成脱敏演示索引（13 个虚构会话）
 python tools/make_demo_index.py demo.idx
 
 :: 2. 从程序真实输出抓取快照
@@ -308,7 +330,19 @@ python tools/render_tui_png.py search.txt docs/screenshots/tui-search.png
 python tools/render_tui_png.py detail.txt docs/screenshots/tui-detail.png
 ```
 
-渲染要点：终端里中文占 2 格、ASCII 占 1 格。为严格还原排版，渲染器用
+**Web 截图**（用脱敏索引启动，浏览器截图）：
+
+```bat
+:: 用演示索引起服务，避免暴露真实会话
+build\sessions.exe --index demo.idx --port 8401
+
+:: 浏览器打开 http://127.0.0.1:8401，窗口设为 1400x985
+::   首页     -> docs/screenshots/web-home.png
+::   搜「接口」-> docs/screenshots/web-search.png
+::   点开详情 -> docs/screenshots/web-detail.png
+```
+
+TUI 渲染要点：终端里中文占 2 格、ASCII 占 1 格。为严格还原排版，渲染器用
 Consolas 20pt（ASCII，11px/格）+ 微软雅黑 22pt（CJK，22px/汉字）双字体混排，
 比例精确 2:1。字体缺字形时会自动回退，避免出现豆腐块。
 
