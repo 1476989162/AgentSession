@@ -9,6 +9,14 @@
 纯 **C++17** 实现，**零第三方依赖**（手写 JSON 解析器 + WinSock HTTP 服务器 + 二进制索引）。
 编译产物是单个静态链接 exe，不依赖任何运行时。
 
+<p align="center">
+  <img src="docs/screenshots/tui-search.png" alt="AgentSession TUI — keyword search" width="900">
+</p>
+
+<p align="center">
+  <sub>终端界面（TUI）：输入关键词实时检索，命中词高亮，来源与时间一目了然</sub>
+</p>
+
 ---
 
 ## 解决的问题
@@ -97,6 +105,32 @@ build\sessions.exe --tui           :: 终端界面版（TUI，不启动网页服
 TUI 就是在终端里用字符画的界面（像 `vim`、`htop`、`lazygit` 那样）。
 不占内存、启动快、全程键盘操作。
 
+### 界面预览
+
+<table>
+<tr>
+<td width="50%">
+<img src="docs/screenshots/tui-list.png" alt="最近会话列表">
+<br>
+<sub><b>最近会话</b>：来源、角色、标题、时间四列对齐，中文按双宽字符渲染</sub>
+</td>
+<td width="50%">
+<img src="docs/screenshots/tui-detail.png" alt="会话详情">
+<br>
+<sub><b>会话详情</b>：按「我 / AI」分段，带时间与模型名，长文自动折行</sub>
+</td>
+</tr>
+</table>
+
+<p align="center">
+  <img src="docs/screenshots/tui-search.png" alt="关键词检索" width="900">
+  <br>
+  <sub><b>关键词检索</b>：命中词橙色加粗 + 下划线，标题与正文同时高亮</sub>
+</p>
+
+> 截图由 `tools/render_tui_png.py` 从程序真实输出渲染而成（非手绘），
+> 示例数据来自 `tools/make_demo_index.py` 生成的脱敏索引，不含任何真实会话内容。
+
 ### TUI 快捷键
 
 | 按键 | 作用 |
@@ -178,7 +212,31 @@ TUI 提供 `--snapshot` 自检模式，可把一帧界面渲染成纯文本，�
 
 ```bat
 sessions.exe --snapshot 狐表 --snapshot-size 110 30
+sessions.exe --snapshot 狐表 --snapshot-ansi          :: 保留颜色码
+sessions.exe --snapshot 狐表 --snapshot-detail 0      :: 详情视图
+sessions.exe --index demo.idx --snapshot ""           :: 用指定索引
 ```
+
+### 重新生成文档截图
+
+```bat
+:: 1. 生成脱敏演示索引（8 个虚构会话）
+python tools/make_demo_index.py demo.idx
+
+:: 2. 从程序真实输出抓取快照
+sessions.exe --index demo.idx --snapshot "" --snapshot-size 118 13 --snapshot-ansi > recent.txt
+sessions.exe --index demo.idx --snapshot 数据库 --snapshot-size 118 13 --snapshot-ansi > search.txt
+sessions.exe --index demo.idx --snapshot 登录 --snapshot-size 118 22 --snapshot-ansi --snapshot-detail 0 > detail.txt
+
+:: 3. 渲染成 PNG
+python tools/render_tui_png.py recent.txt docs/screenshots/tui-list.png
+python tools/render_tui_png.py search.txt docs/screenshots/tui-search.png
+python tools/render_tui_png.py detail.txt docs/screenshots/tui-detail.png
+```
+
+渲染要点：终端里中文占 2 格、ASCII 占 1 格。为严格还原排版，渲染器用
+Consolas 20pt（ASCII，11px/格）+ 微软雅黑 22pt（CJK，22px/汉字）双字体混排，
+比例精确 2:1。字体缺字形时会自动回退，避免出现豆腐块。
 
 ---
 

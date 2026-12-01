@@ -35,6 +35,11 @@ struct Options {
     std::string snapshotKeyword;
     int snapshotWidth = 100;
     int snapshotHeight = 30;
+    bool snapshotAnsi = false;
+    int snapshotDetail = -1;
+    int snapshotScroll = 0;
+
+    std::string indexPath;   // 自定义索引路径（演示/测试用）
 };
 
 std::string exeDir() {
@@ -164,6 +169,10 @@ void printHelp() {    std::printf(
         "  --tui               终端界面模式（不启动网页服务）\n"
         "  --snapshot [关键词] 把一帧界面渲染成文本输出（自检用）\n"
         "  --snapshot-size W H 自检渲染尺寸，默认 100x30\n"
+        "  --snapshot-ansi     快照保留 ANSI 颜色码（生成截图用）\n"
+        "  --snapshot-detail N 快照打开第 N 条结果的详情视图\n"
+        "  --snapshot-scroll N 详情视图滚动到第 N 行\n"
+        "  --index <路径>      使用指定索引文件（演示/测试用）\n"
         "  --sync              启动前先扫描索引\n"
         "  --force             强制全量重建索引\n"
         "  --source <id>       只处理某个来源（claude/codex/qoder/...）\n"
@@ -176,6 +185,9 @@ void printHelp() {    std::printf(
 
 // 日志输出：控制台版打到 stdout，无窗口版写日志文件
 void logf(const char* fmt, ...);
+
+// 快照模式下抑制日志，保证 stdout 只有界面内容
+static bool g_quietLog = false;
 
 // Windows 下 argv 是 ANSI(GBK) 编码，程序内部统一用 UTF-8。
 // 不转换的话中文关键词会查不到任何结果。
@@ -209,7 +221,10 @@ static std::string argvToUtf8(const char* a) {
 
 // 运行主循环。headless=true 时把日志写文件而不写控制台。
 static int runServer(Options opt, bool headless) {
-    std::string idxPath = joinPath(dataDir(), "sessions.idx");
+    // 快照模式：stdout 只输出界面内容，不混入日志
+    if (opt.doSnapshot || !opt.snapshotKeyword.empty()) g_quietLog = true;
+
+    std::string idxPath = opt.indexPath.empty() ? joinPath(dataDir(), "sessions.idx") : opt.indexPath;
 
     SessionStore store;
     std::string err;
@@ -249,10 +264,17 @@ static int runServer(Options opt, bool headless) {
         return runTui(store);
     }
 
-    // 自检：渲染一帧 TUI 到标准输出（用于自动化测试，不接管控制台）
+    // 自检：渲染一帧 TUI 到标准输出（用于自动化测试/生成截图，不接管控制台）
     if (!opt.snapshotKeyword.empty() || opt.doSnapshot) {
-        std::string text = tuiRenderSnapshot(store, opt.snapshotKeyword, opt.snapshotWidth,
-                                             opt.snapshotHeight);
+        std::string text;
+        if (opt.snapshotDetail >= 0) {
+            text = tuiRenderDetailSnapshot(store, opt.snapshotKeyword, opt.snapshotDetail,
+                                           opt.snapshotWidth, opt.snapshotHeight, opt.snapshotScroll,
+                                           opt.snapshotAnsi);
+        } else {
+            text = tuiRenderSnapshot(store, opt.snapshotKeyword, opt.snapshotWidth,
+                                     opt.snapshotHeight, opt.snapshotAnsi);
+        }
         std::fwrite(text.data(), 1, text.size(), stdout);
         std::fflush(stdout);
         return 0;
@@ -469,6 +491,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
 
 // 控制台版：日志直接打到控制台
 void logf(const char* fmt, ...) {
+    if (g_quietLog) return;
     va_list ap;
     va_start(ap, fmt);
     vprintf(fmt, ap);
@@ -503,6 +526,14 @@ int main(int argc, char** argv) {
         } else if (a == "--snapshot-size" && i + 2 < argc) {
             opt.snapshotWidth = std::atoi(argv[++i]);
             opt.snapshotHeight = std::atoi(argv[++i]);
+        } else if (a == "--snapshot-ansi") {
+            opt.snapshotAnsi = true;
+        } else if (a == "--snapshot-detail" && i + 1 < argc) {
+            opt.snapshotDetail = std::atoi(argv[++i]);
+        } else if (a == "--snapshot-scroll" && i + 1 < argc) {
+            opt.snapshotScroll = std::atoi(argv[++i]);
+        } else if (a == "--index" && i + 1 < argc) {
+            opt.indexPath = argvToUtf8(argv[++i]);
         }
     }
     if (opt.showHelp) {

@@ -40,7 +40,7 @@ constexpr int kFg = 252;
 constexpr int kFgDim = 244;
 constexpr int kFgFaint = 240;
 constexpr int kAccent = 39;
-constexpr int kSun = 214;
+constexpr int kSun = 220;
 constexpr int kMint = 42;
 constexpr int kSelBg = 238;
 constexpr int kSelFg = 255;
@@ -78,6 +78,7 @@ std::string truncateAnsiToWidth(const std::string& s, int maxCells) {
     if (maxCells <= 0) return std::string();
     std::string out;
     int w = 0;
+    bool truncated = false;
     for (size_t i = 0; i < s.size();) {
         if (isAnsiStart(s, i)) {
             size_t e = skipAnsi(s, i);
@@ -95,13 +96,16 @@ std::string truncateAnsiToWidth(const std::string& s, int maxCells) {
 
         std::string ch = s.substr(i, len);
         int cw = displayWidth(ch);
-        if (w + cw > maxCells) break;
+        if (w + cw > maxCells) {
+            truncated = true;
+            break;
+        }
         w += cw;
         out += ch;
         i += len;
     }
-    // 若发生过截断，补一个 reset 防止颜色泄漏到后续内容
-    if (w < maxCells || out.size() < s.size()) out += "\x1b[0m";
+    // 只有真的截断了才补 reset，避免误清掉调用方设置的整行颜色
+    if (truncated) out += "\x1b[0m";
     return out;
 }
 
@@ -250,7 +254,7 @@ private:
 // ---------------------------------------------------------------------------
 class BufferScreen : public Screen {
 public:
-    BufferScreen(int w, int h) : w_(w), h_(h) {
+    BufferScreen(int w, int h, bool keepAnsi = false) : w_(w), h_(h), keepAnsi_(keepAnsi) {
         lines_.assign(static_cast<size_t>(h), std::string());
         curRow_ = 1;
         curCol_ = 1;
@@ -263,11 +267,11 @@ public:
     void put(const std::string& utf8) override {
         if (curRow_ < 1 || curRow_ > h_) return;
         std::string& line = lines_[static_cast<size_t>(curRow_ - 1)];
-        // 按显示列定位：用空格补齐到目标列
-        int curW = displayWidth(line);
+        // 按显示列定位：用空格补齐到目标列（颜色码不占显示宽度）
+        int curW = displayWidth(stripAnsi(line));
         if (curW < curCol_ - 1) line.append(static_cast<size_t>(curCol_ - 1 - curW), ' ');
-        // 纯文本快照里去掉颜色控制码
-        line += stripAnsi(utf8);
+        // 默认剥离颜色控制码；keepAnsi 模式下保留，供截图还原真实着色
+        line += keepAnsi_ ? utf8 : stripAnsi(utf8);
     }
     void setFg(int) override {}
     void setBg(int) override {}
@@ -283,8 +287,10 @@ public:
         std::string out;
         for (const auto& l : lines_) {
             out += l;
-            // 去掉行尾多余空格
-            while (!out.empty() && out.back() == ' ') out.pop_back();
+            if (!keepAnsi_) {
+                // 去掉行尾多余空格
+                while (!out.empty() && out.back() == ' ') out.pop_back();
+            }
             out.push_back('\n');
         }
         return out;
@@ -293,6 +299,7 @@ public:
 private:
     int w_;
     int h_;
+    bool keepAnsi_ = false;
     std::vector<std::string> lines_;
     int curRow_ = 1;
     int curCol_ = 1;
@@ -305,6 +312,7 @@ private:
 void fillLine(Screen& s, int row, int width, const std::string& text, int fg, int bg,
               bool bold = false) {
     s.moveTo(row, 1);
+    // 先铺满整行背景（含空白区域），再写文字，避免右侧留白无色
     s.setFg(fg);
     s.setBg(bg);
     s.setBold(bold);
@@ -312,6 +320,7 @@ void fillLine(Screen& s, int row, int width, const std::string& text, int fg, in
     s.reset();
 }
 
+// 按显示宽度折行。优先在空格/标点处断行，避免把英文单词切成两半。
 std::vector<std::string> wrapText(const std::string& text, int maxWidth) {
     std::vector<std::string> out;
     if (maxWidth <= 0) return out;
@@ -323,25 +332,60 @@ std::vector<std::string> wrapText(const std::string& text, int maxWidth) {
             (nl == std::string::npos) ? text.substr(start) : text.substr(start, nl - start);
         while (!para.empty() && (para.back() == '\r' || para.back() == '\t')) para.pop_back();
 
-        if (para.empty()) out.push_back(std::string());
+        if (para.empty()) {
+            out.push_back(std::string());
+        }
+
         size_t i = 0;
         while (i < para.size()) {
-            std::string piece = truncateToWidth(std::string_view(para).substr(i), maxWidth);
-            if (piece.empty()) {
-                out.push_back(utf8Truncate(std::string_view(para).substr(i), 1));
+            std::string_view rest = std::string_view(para).substr(i);
+            if (displayWidth(rest) <= maxWidth) {
+                out.push_back(std::string(rest));
                 break;
             }
-            out.push_back(piece);
-            i += piece.size();
+            // 先按宽度切一刀
+            std::string piece = truncateToWidth(rest, maxWidth);
+            if (piece.empty()) {
+                out.push_back(utf8Truncate(rest, 1));
+                i += 1;
+                continue;
+            }
+            // 尝试回退到最近的断行点（空格、常见标点、路径分隔符）
+            size_t cut = piece.size();
+            {
+                size_t lastBreak = std::string::npos;
+                for (size_t k = piece.size(); k > 0; --k) {
+                    char c = piece[k - 1];
+                    if (c == ' ' || c == '\t' || c == ',' || c == ';' || c == ')' ||
+                        c == ']' || c == '}' || c == '/' || c == '\\' || c == '-' || c == '|') {
+                        lastBreak = k;
+                        break;
+                    }
+                }
+                // 只在断点靠后（不至于浪费太多空间）时才采用
+                if (lastBreak != std::string::npos && lastBreak > piece.size() / 2) {
+                    cut = lastBreak;
+                }
+            }
+            std::string line = piece.substr(0, cut);
+            // 去掉行尾空白
+            while (!line.empty() && (line.back() == ' ' || line.back() == '\t')) line.pop_back();
+            if (line.empty()) line = piece;
+            out.push_back(line);
+            i += cut;
+            // 跳过行首空格
+            while (i < para.size() && (para[i] == ' ' || para[i] == '\t')) ++i;
         }
+
         if (nl == std::string::npos) break;
         start = nl + 1;
     }
     return out;
 }
 
-// 高亮关键词（插入 ANSI 序列，不占显示宽度）
-std::string highlight(const std::string& text, const std::string& keyword) {
+// 高亮关键词：只加"加粗 + 换色"，结束后恢复到调用方指定的前景色。
+// restoreFg 传 -1 表示恢复到默认色。
+std::string highlight(const std::string& text, const std::string& keyword, int restoreFg = -1) {
     if (keyword.empty()) return text;
     std::vector<std::string> words;
     {
@@ -362,6 +406,13 @@ std::string highlight(const std::string& text, const std::string& keyword) {
     std::sort(words.begin(), words.end(),
               [](const std::string& a, const std::string& b) { return a.size() > b.size(); });
 
+    std::string restore;
+    if (restoreFg >= 0) {
+        restore = "\x1b[24m\x1b[22m\x1b[38;5;" + std::to_string(restoreFg) + "m";
+    } else {
+        restore = "\x1b[24m\x1b[22m\x1b[39m";
+    }
+
     std::string out;
     size_t i = 0;
     while (i < text.size()) {
@@ -369,9 +420,10 @@ std::string highlight(const std::string& text, const std::string& keyword) {
         for (const auto& w : words) {
             if (w.empty() || i + w.size() > text.size()) continue;
             if (text.compare(i, w.size(), w) == 0) {
-                out += "\x1b[38;5;" + std::to_string(Color::kSun) + "m\x1b[1m";
+                // 加粗 + 橙色 + 下划线，三重强调，深色背景上也足够醒目
+                out += "\x1b[38;5;" + std::to_string(Color::kSun) + "m\x1b[1m\x1b[4m";
                 out += w;
-                out += "\x1b[22m\x1b[39m";
+                out += restore;
                 i += w.size();
                 matched = true;
                 break;
@@ -525,9 +577,9 @@ void drawList(App& app, Screen& s) {
         const auto& h = app.result.hits[idx];
         bool selected = (idx == app.sel) && !app.focusSearch;
 
-        // 列宽：来源 15 格（含方括号）+ 角色 2 格 + 标题（自适应）+ 时间 12 格
+        // 列宽：来源 15 格（含方括号）+ 角色 3 格（中文占 2 格 + 1 空格）+ 标题 + 时间 12 格
         constexpr int kSrcW = 15;
-        constexpr int kRoleW = 2;
+        constexpr int kRoleW = 3;
         constexpr int kTimeW = 12;
         int titleW = W - kSrcW - kRoleW - kTimeW;
         if (titleW < 8) titleW = 8;
@@ -545,22 +597,22 @@ void drawList(App& app, Screen& s) {
         std::string time = shortTime(h.hitTsMs > 0 ? h.hitTsMs : h.endMs);
         std::string timeCell = padToWidth(" " + time, kTimeW);
 
-        std::string titleCell = padAnsiToWidth(" " + highlight(h.title, app.keyword), titleW);
+        int srcFg = selected ? Color::kSelFg : Color::kAccent;
+        int roleFg = h.hitRole == "user" ? Color::kAccent : Color::kMint;
+        int titleFg = selected ? Color::kSelFg : Color::kFg;
+        int timeFg = selected ? Color::kFgDim : Color::kFgFaint;
+
+        std::string titleCell =
+            padAnsiToWidth(" " + highlight(h.title, app.keyword, titleFg), titleW);
 
         s.moveTo(row, 1);
         s.setBg(selected ? Color::kSelBg : Color::kBg);
 
-        s.setFg(selected ? Color::kSelFg : Color::kAccent);
-        s.put(srcCell);
-
-        s.setFg(h.hitRole == "user" ? Color::kAccent : Color::kMint);
-        s.put(roleCell);
-
-        s.setFg(selected ? Color::kSelFg : Color::kFg);
-        s.put(titleCell);
-
-        s.setFg(selected ? Color::kFgDim : Color::kFgFaint);
-        s.put(timeCell);
+        // 每列自带颜色码，避免前一段的 reset 影响后一段
+        s.put("\x1b[38;5;" + std::to_string(srcFg) + "m" + srcCell);
+        s.put("\x1b[38;5;" + std::to_string(roleFg) + "m" + roleCell);
+        s.put("\x1b[38;5;" + std::to_string(titleFg) + "m" + titleCell);
+        s.put("\x1b[38;5;" + std::to_string(timeFg) + "m" + timeCell);
 
         s.reset();
     }
@@ -623,7 +675,7 @@ void drawDetail(App& app, Screen& s) {
             case 4: fg = Color::kMint; bold = true; break;
             default: break;
         }
-        std::string text = (ln.kind >= 5) ? highlight(ln.text, app.keyword) : ln.text;
+        std::string text = (ln.kind >= 5) ? highlight(ln.text, app.keyword, fg) : ln.text;
         fillLine(s, row, W, text, fg, Color::kBg, bold);
     }
 }
@@ -660,7 +712,7 @@ void renderAll(App& app, Screen& s) {
 // 自检：渲染一帧到文本
 // ---------------------------------------------------------------------------
 std::string tuiRenderSnapshot(SessionStore& store, const std::string& keyword, int width,
-                              int height) {
+                              int height, bool keepAnsi) {
     if (width < 40) width = 40;
     if (height < 12) height = 12;
 
@@ -668,13 +720,13 @@ std::string tuiRenderSnapshot(SessionStore& store, const std::string& keyword, i
     app.keyword = keyword;
     app.doSearch();
 
-    BufferScreen buf(width, height);
+    BufferScreen buf(width, height, keepAnsi);
     renderAll(app, buf);
     return buf.dump();
 }
 
 std::string tuiRenderDetailSnapshot(SessionStore& store, const std::string& keyword, int openIndex,
-                                    int width, int height, int scroll) {
+                                    int width, int height, int scroll, bool keepAnsi) {
     if (width < 40) width = 40;
     if (height < 12) height = 12;
 
@@ -687,7 +739,7 @@ std::string tuiRenderDetailSnapshot(SessionStore& store, const std::string& keyw
     }
     app.detailScroll = scroll;
 
-    BufferScreen buf(width, height);
+    BufferScreen buf(width, height, keepAnsi);
     renderAll(app, buf);
     return buf.dump();
 }
