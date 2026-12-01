@@ -146,7 +146,7 @@ std::string loadIndexHtml() {
 }
 
 #ifdef SB_HEADLESS
-void printHelp() {}
+// 无窗口版没有命令行，不需要帮助文本
 #else
 void printHelp() {
     std::printf(
