@@ -83,6 +83,32 @@ cmake --build build -j 8
 
 ### 运行
 
+**推荐：双击 `启动.bat`**，会出现菜单让你选：
+
+```
+   ==========================================
+              A g e n t S e s s i o n
+   ==========================================
+
+     检索本机所有 AI Agent 的会话记录
+
+     [1]  网页版    浏览器界面，排版完整
+     [2]  终端版    不弹窗口，纯键盘操作
+
+     [Q]  退出
+
+  请选择 (1/2/Q):
+```
+
+也可以跳过菜单直接启动：
+
+```bat
+启动.bat web                       :: 直接开网页版（启动服务 + 打开浏览器）
+启动.bat tui                       :: 直接开终端版（TUI）
+```
+
+或者直接跑程序：
+
 ```bat
 build\sessions.exe                 :: 控制台版，默认 http://127.0.0.1:8321
 build\sessionsw.exe                :: 无窗口版（GUI 子系统，双击不弹 cmd）
@@ -91,7 +117,31 @@ build\sessions.exe --tui           :: 终端界面版（TUI，不启动网页服
 
 然后打开 <http://127.0.0.1:8321>（`--tui` 模式除外）
 
-首次运行会自动扫描全部 Agent 会话并建索引（约 1 分钟），之后启动直接读索引（毫秒级）。
+> 网页版服务已在运行时，再次启动不会重复拉起，直接打开页面。
+> 首次运行会自动扫描全部 Agent 会话并建索引（约 1 分钟），之后启动直接读索引（毫秒级）。
+
+### 桌面快捷方式
+
+把两个入口放到桌面，双击即用：
+
+| 快捷方式 | 等价命令 | 行为 |
+|---|---|---|
+| `AgentSession 网页版` | `启动.bat web` | 启动服务 + 打开浏览器 |
+| `AgentSession 终端版` | `启动.bat tui` | 直接进入 TUI |
+
+重新创建（换了目录时用）：
+
+```powershell
+$d = [Environment]::GetFolderPath('Desktop')
+$w = New-Object -ComObject WScript.Shell
+foreach ($p in @(@('AgentSession 网页版','web'), @('AgentSession 终端版','tui'))) {
+    $s = $w.CreateShortcut((Join-Path $d ($p[0] + '.lnk')))
+    $s.TargetPath       = 'F:\会话管理器\启动.bat'
+    $s.Arguments        = $p[1]
+    $s.WorkingDirectory = 'F:\会话管理器'
+    $s.Save()
+}
+```
 
 ---
 
