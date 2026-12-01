@@ -1,0 +1,45 @@
+# ---- 构建产物 ----
+build/
+out/
+*.exe
+*.dll
+*.lib
+*.a
+*.obj
+*.o
+*.pdb
+*.ilk
+*.exp
+*.dll.a
+
+# ---- 运行时数据（重要：索引里含本地私人对话内容，绝不能提交）----
+data/
+*.idx
+*.idx.tmp
+runtime.log
+*.log
+
+# ---- CMake ----
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CMakeScripts/
+*.cmake
+Makefile
+.ninja_deps
+.ninja_log
+build.ninja
+
+# ---- 编辑器 / 系统 ----
+.vscode/
+.idea/
+*.swp
+*~
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# ---- 本地临时文件 ----
+_*.ps1
+_*.bat
+_*.py

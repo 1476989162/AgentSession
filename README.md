@@ -1,0 +1,188 @@
+# AgentSession
+
+**Search across every AI coding agent session on your machine — in one page.**
+
+> 「我那个话题，到底是在哪个 Agent 里问的？什么时候问的？问了什么？」
+>
+> AgentSession 把本机所有 AI Agent 的会话记录统一索引，用一个网页检索。
+
+纯 **C++17** 实现，**零第三方依赖**（手写 JSON 解析器 + WinSock HTTP 服务器 + 二进制索引）。
+编译产物是单个静态链接 exe，不依赖任何运行时。
+
+---
+
+## 解决的问题
+
+你同时用 Claude Code、Codex、Cursor、Qoder、WorkBuddy、Trae、Lingma、ZCode……
+时间一长，几百上千个会话散落在各自的隐藏目录里，想找回一个月前问过的某个问题，只能一个个翻。
+
+AgentSession 把这些会话统一解析、建立索引，提供关键词检索、来源筛选、时间筛选，
+点开就能看到完整对话，并自动定位到你搜的那句话。
+
+---
+
+## 支持的 Agent
+
+| Agent | 会话位置 |
+|---|---|
+| Claude Code / Claude Desktop | `~/.claude/projects/<project>/*.jsonl` |
+| Codex | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` |
+| Qoder | `~/.qoder/projects/**/*.jsonl` + `transcript/*.jsonl` |
+| Qoder CN | `~/.qoder-cn/projects/**` |
+| QwenWork CN | `~/.qwenworkcn/projects/**` |
+| Cursor | `~/.cursor/projects/<project>/agent-transcripts/**` |
+| WorkBuddy / WorkBuddy AI | `~/.workbuddy*/projects/**` |
+| Trae CN | `~/.trae-cn/memory/**/session_memory_*.jsonl` |
+| ZCode | `~/.zcode/cli/agents/sess_*/agent_*/transcript.jsonl` |
+| Lingma | `~/.lingma/cache/projects/**/conversation-history/**` |
+
+新增一个 Agent 只需实现一个 `IAdapter` 子类（约 60 行），然后在 `createAdapters()` 注册。
+见 [`src/adapters.cpp`](src/adapters.cpp)。
+
+---
+
+## 特性
+
+- **多关键词检索**：空格分隔，AND 语义，例如 `狐表 打印`
+- **来源 / 角色 / 时间筛选**：只看某个 Agent、只看自己的提问、限定日期区间
+- **命中定位**：打开会话自动滚动到第一条命中消息并高亮
+- **三处高亮**：标题、摘要片段、详情正文
+- **增量索引**：按「文件 mtime + 大小」跳过未变更文件，1600+ 文件仅 0.4 秒
+- **并行解析**：2~8 线程，2GB 会话数据全量建索引约 1 分钟
+- **无窗口模式**：`sessionsw.exe` 为 GUI 子系统，双击不弹控制台
+- **纯本地**：只读会话文件，不联网、不上传任何数据
+
+---
+
+## 快速开始
+
+### 编译
+
+需要 MinGW-w64 g++ 与 CMake（Windows）。
+
+```bat
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j 8
+```
+
+> **中文路径注意**：MinGW 的 ninja/make 无法处理含中文的路径，会报 `Illegal byte sequence`。
+> 若项目在中文目录下，用 8.3 短路径构建：
+> ```bat
+> for %I in ("F:\你的中文目录") do @echo %~sI
+> cmake -S F:\短名~1 -B F:\短名~1\build -G Ninja -DCMAKE_BUILD_TYPE=Release
+> cmake --build F:\短名~1\build -j 8
+> ```
+
+### 运行
+
+```bat
+build\sessions.exe                 :: 控制台版，默认 http://127.0.0.1:8321
+build\sessionsw.exe                :: 无窗口版（GUI 子系统，双击不弹 cmd）
+```
+
+然后打开 <http://127.0.0.1:8321>
+
+首次运行会自动扫描全部 Agent 会话并建索引（约 1 分钟），之后启动直接读索引（毫秒级）。
+
+### 参数
+
+| 参数 | 说明 |
+|---|---|
+| `--port <n>` | HTTP 端口，默认 8321 |
+| `--host <addr>` | 监听地址，默认 `127.0.0.1`；局域网用 `0.0.0.0` |
+| `--sync` | 启动前先增量扫描 |
+| `--force` | 强制全量重建索引 |
+| `--source <id>` | 只处理某个来源 |
+| `--help` | 帮助 |
+
+---
+
+## 架构
+
+```
+  Agent 会话文件（10 种格式）
+        │
+        ▼
+  ┌──────────────┐   每个 Agent 一个 IAdapter
+  │  adapters    │   把异构 jsonl 归一化成 Session / Message
+  └──────┬───────┘
+         ▼
+  ┌──────────────┐   二进制索引 + 增量同步（mtime+size）
+  │    store     │   并行解析，原子写盘（.tmp → rename）
+  └──────┬───────┘
+         ▼
+  ┌──────────────┐   手写 HTTP/1.1（WinSock2，多线程）
+  │    http      │   JSON API
+  └──────┬───────┘
+         ▼
+  web/index.html     原生 HTML/CSS/JS，无框架
+```
+
+### 代码结构
+
+| 文件 | 职责 | 行数 |
+|---|---|---|
+| `src/adapters.cpp` | 10 个 Agent 格式适配器 | 864 |
+| `src/store.cpp` | 索引存储、增量同步、检索 | 619 |
+| `src/util.cpp` | UTF-8 / 时间 / 路径 / 文本清洗 | 568 |
+| `src/main.cpp` | 入口、命令行、HTTP 路由 | 379 |
+| `src/json.cpp` | 手写 JSON 解析器 | 341 |
+| `src/http.cpp` | WinSock2 HTTP 服务器 | 339 |
+| `web/index.html` | 前端页面 | 674 |
+
+合计约 3,000 行 C++ + 674 行前端。
+
+---
+
+## HTTP API
+
+| 接口 | 说明 |
+|---|---|
+| `GET /` | 前端页面 |
+| `GET /api/stats` | 会话数、消息数、来源与项目分布 |
+| `GET /api/search?q=&source=&role=&from=&to=&limit=&offset=` | 检索 |
+| `GET /api/session?source=<id>&id=<sid>&path=<file>` | 会话详情 |
+| `GET /api/sync?force=0\|1` | 触发索引更新 |
+| `GET /api/adapters` | 当前可用适配器与根目录 |
+
+```bash
+curl "http://127.0.0.1:8321/api/search?q=keyword&limit=5"
+```
+
+> 命令行传中文参数时注意编码（`curl` 在 Windows 可能按 GBK 发送）。
+> 服务端会对非法 UTF-8 做清洗，但建议直接用网页检索。
+
+---
+
+## 隐私
+
+- **只读**：不修改、不删除任何 Agent 的会话文件
+- **不联网**：无遥测、无上传
+- **索引是本地文件**：`build/data/sessions.idx`，内含你的对话内容，**已在 `.gitignore` 中排除**
+- 默认只监听 `127.0.0.1`；用 `--host 0.0.0.0` 暴露到局域网时无鉴权，请自行评估
+
+---
+
+## 已知限制
+
+- 仅支持 Windows（HTTP 层用 WinSock2，路径用 Win32 API）
+- 检索是内存线性扫描，1600 会话 / 5.5 万消息下 < 50ms；数据量再大一个量级需换倒排索引
+- 单条消息截断 8000 字节，单会话上限 4000 条
+- Codex 的 `.jsonl.zst` 压缩包未解析，只读同名 `.jsonl`
+- 部分会话文件只含工具回执、无人类提问，会被判定为「空会话」跳过（正常现象）
+
+---
+
+## 贡献
+
+欢迎提交 PR 添加新的 Agent 适配器。步骤：
+
+1. 在 `src/adapters.cpp` 实现 `IAdapter` 子类
+2. 在 `createAdapters()` 里注册（目录不存在会自动跳过）
+3. 确保 `parseFile()` 只收录真实的人类提问与 AI 回复，过滤工具回执与系统注入
+
+---
+
+## License
+
+[MIT](LICENSE)
