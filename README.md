@@ -9,6 +9,15 @@
 纯 **C++17** 实现，**零第三方依赖**（手写 JSON 解析器 + WinSock HTTP 服务器 + 二进制索引）。
 编译产物是单个静态链接 exe，不依赖任何运行时。
 
+<p>
+  <a href="https://github.com/1476989162/AgentSession/releases/latest">
+    <img src="https://img.shields.io/github/v/release/1476989162/AgentSession?label=%E4%B8%8B%E8%BD%BD&style=for-the-badge" alt="Download">
+  </a>
+  <img src="https://img.shields.io/badge/platform-Windows%2010%2B-blue?style=for-the-badge" alt="Platform">
+  <img src="https://img.shields.io/badge/dependencies-none-brightgreen?style=for-the-badge" alt="No deps">
+  <img src="https://img.shields.io/badge/license-MIT-green?style=for-the-badge" alt="MIT">
+</p>
+
 <p align="center">
   <img src="docs/screenshots/tui-search.png" alt="AgentSession TUI — keyword search" width="900">
 </p>
@@ -16,6 +25,21 @@
 <p align="center">
   <sub>终端界面（TUI）：输入关键词实时检索，命中词高亮，来源与时间一目了然</sub>
 </p>
+
+---
+
+## 下载即用
+
+不想编译？直接下打包好的：[**Releases → v1.0.0**](https://github.com/1476989162/AgentSession/releases/latest)
+
+1. 下载 `AgentSession-v1.0.0-win64.zip`（1.6 MB）
+2. 解压到任意目录
+3. 双击 `启动.bat`，选 `1`（网页版）或 `2`（终端版）
+
+**无需安装任何运行时**：不需要 .NET、VC++ Redistributable、Python、Node。
+两个 exe 都是静态链接的单文件程序。
+
+首次启动会自动扫描本机所有 Agent 会话并建索引（约 1 分钟），之后启动毫秒级。
 
 ---
 
@@ -336,6 +360,30 @@ curl "http://127.0.0.1:8321/api/search?q=keyword&limit=5"
 1. 在 `src/adapters.cpp` 实现 `IAdapter` 子类
 2. 在 `createAdapters()` 里注册（目录不存在会自动跳过）
 3. 确保 `parseFile()` 只收录真实的人类提问与 AI 回复，过滤工具回执与系统注入
+
+---
+
+## 发布打包
+
+发布新版本时：
+
+```bat
+:: 1. 编译
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j 8
+
+:: 2. 组装绿色版目录（只含运行必需文件，自动做泄漏检查）
+python packaging\make_package.py
+
+:: 3. 压缩
+powershell -Command "Compress-Archive -Path 'dist\AgentSession' -DestinationPath 'dist\AgentSession-v1.0.0-win64.zip' -CompressionLevel Optimal -Force"
+
+:: 4. 发布
+gh release create v1.0.0 "dist\AgentSession-v1.0.0-win64.zip" --title "v1.0.0" --notes-file dist\RELEASE_NOTES.md
+```
+
+`packaging\make_package.py` 会拒绝打包 `.idx`、`.log`、`src/`、`tests/`、`tools/`，
+避免把本地索引（内含真实对话）误传上去。
 
 ---
 
