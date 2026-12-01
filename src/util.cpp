@@ -170,8 +170,7 @@ bool utf8Valid(std::string_view s) {
     return true;
 }
 
-std::string utf8Sanitize(std::string_view s) {
-    std::string out;
+std::string utf8Sanitize(std::string_view s) {    std::string out;
     out.reserve(s.size());
     for (size_t i = 0; i < s.size();) {
         unsigned char c = static_cast<unsigned char>(s[i]);
@@ -563,6 +562,139 @@ std::string firstLine(const std::string& text, size_t maxChars) {
         line = utf8Truncate(line, maxChars * 4);
     }
     return line;
+}
+
+// ---------------------------------------------------------------------------
+// UTF-8 <-> 宽字符
+// ---------------------------------------------------------------------------
+std::wstring utf8ToWide(std::string_view s) {
+    if (s.empty()) return std::wstring();
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    if (n <= 0) return std::wstring();
+    std::wstring w(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
+    return w;
+}
+
+std::string wideToUtf8(std::wstring_view w) {
+    if (w.empty()) return std::string();
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+    if (n <= 0) return std::string();
+    std::string s(static_cast<size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), s.data(), n, nullptr, nullptr);
+    return s;
+}
+
+// ---------------------------------------------------------------------------
+// 终端显示宽度
+// 终端里中日韩字符占 2 格，组合符占 0 格。算错就会整行错位，所以这里
+// 按码点区间判断，覆盖常用 CJK / 全角 / 韩文 / 表情。
+// ---------------------------------------------------------------------------
+namespace {
+
+// 解码一个 UTF-8 码点，返回消耗的字节数
+size_t decodeCp(std::string_view s, size_t i, uint32_t& cp) {
+    unsigned char c = static_cast<unsigned char>(s[i]);
+    if (c < 0x80) {
+        cp = c;
+        return 1;
+    }
+    size_t need = 0;
+    if ((c >> 5) == 0x6) {
+        cp = c & 0x1F;
+        need = 1;
+    } else if ((c >> 4) == 0xE) {
+        cp = c & 0x0F;
+        need = 2;
+    } else if ((c >> 3) == 0x1E) {
+        cp = c & 0x07;
+        need = 3;
+    } else {
+        cp = 0xFFFD;
+        return 1;
+    }
+    if (i + need >= s.size() + 1) {
+        cp = 0xFFFD;
+        return 1;
+    }
+    for (size_t k = 1; k <= need; ++k) {
+        if (i + k >= s.size()) {
+            cp = 0xFFFD;
+            return 1;
+        }
+        unsigned char cc = static_cast<unsigned char>(s[i + k]);
+        if ((cc & 0xC0) != 0x80) {
+            cp = 0xFFFD;
+            return 1;
+        }
+        cp = (cp << 6) | (cc & 0x3F);
+    }
+    return need + 1;
+}
+
+// 该码点在终端占几格
+int cpWidth(uint32_t cp) {
+    // 组合符 / 零宽
+    if (cp == 0x200B || cp == 0x200C || cp == 0x200D || cp == 0xFEFF) return 0;
+    if (cp >= 0x0300 && cp <= 0x036F) return 0;   // 组合变音符
+    if (cp >= 0xFE00 && cp <= 0xFE0F) return 0;   // 变体选择符
+
+    // 宽字符（东亚宽）
+    if ((cp >= 0x1100 && cp <= 0x115F) ||    // 韩文字母
+        (cp >= 0x2E80 && cp <= 0x303E) ||    // CJK 部首、符号
+        (cp >= 0x3041 && cp <= 0x33FF) ||    // 日文假名、CJK 兼容
+        (cp >= 0x3400 && cp <= 0x4DBF) ||    // CJK 扩展 A
+        (cp >= 0x4E00 && cp <= 0x9FFF) ||    // CJK 基本区
+        (cp >= 0xA000 && cp <= 0xA4CF) ||    // 彝文
+        (cp >= 0xAC00 && cp <= 0xD7A3) ||    // 韩文音节
+        (cp >= 0xF900 && cp <= 0xFAFF) ||    // CJK 兼容汉字
+        (cp >= 0xFE30 && cp <= 0xFE6F) ||    // CJK 兼容形式
+        (cp >= 0xFF00 && cp <= 0xFF60) ||    // 全角字符
+        (cp >= 0xFFE0 && cp <= 0xFFE6) ||    // 全角符号
+        (cp >= 0x1F300 && cp <= 0x1F64F) ||  // 表情
+        (cp >= 0x1F900 && cp <= 0x1F9FF) ||  // 补充表情
+        (cp >= 0x20000 && cp <= 0x3FFFD)) {  // CJK 扩展 B 及以上
+        return 2;
+    }
+    return 1;
+}
+
+}  // namespace
+
+int codepointWidth(uint32_t cp) { return cpWidth(cp); }
+
+int displayWidth(std::string_view s) {
+    int w = 0;
+    for (size_t i = 0; i < s.size();) {
+        uint32_t cp = 0;
+        size_t used = decodeCp(s, i, cp);
+        i += used;
+        if (used == 1 && cp == 0xFFFD) continue;  // 非法字节不占宽
+        w += cpWidth(cp);
+    }
+    return w;
+}
+
+std::string truncateToWidth(std::string_view s, int maxCells) {
+    if (maxCells <= 0) return std::string();
+    int w = 0;
+    size_t i = 0;
+    while (i < s.size()) {
+        uint32_t cp = 0;
+        size_t used = decodeCp(s, i, cp);
+        int cw = cpWidth(cp);
+        if (w + cw > maxCells) break;
+        w += cw;
+        i += used;
+    }
+    return std::string(s.substr(0, i));
+}
+
+std::string padToWidth(std::string_view s, int targetCells) {
+    std::string out = truncateToWidth(s, targetCells);
+    int w = displayWidth(out);
+    if (w < targetCells) out.append(static_cast<size_t>(targetCells - w), ' ');
+    return out;
 }
 
 }  // namespace sb

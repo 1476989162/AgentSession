@@ -78,11 +78,38 @@ cmake --build build -j 8
 ```bat
 build\sessions.exe                 :: 控制台版，默认 http://127.0.0.1:8321
 build\sessionsw.exe                :: 无窗口版（GUI 子系统，双击不弹 cmd）
+build\sessions.exe --tui           :: 终端界面版（TUI，不启动网页服务）
 ```
 
-然后打开 <http://127.0.0.1:8321>
+然后打开 <http://127.0.0.1:8321>（`--tui` 模式除外）
 
 首次运行会自动扫描全部 Agent 会话并建索引（约 1 分钟），之后启动直接读索引（毫秒级）。
+
+---
+
+## 两种界面
+
+| 界面 | 启动方式 | 适用场景 |
+|---|---|---|
+| **Web** | `sessions.exe` / `sessionsw.exe` | 想要完整排版、长对话阅读、多窗口对比 |
+| **TUI** | `sessions.exe --tui` | 不想弹窗口、SSH 远程、纯键盘操作 |
+
+TUI 就是在终端里用字符画的界面（像 `vim`、`htop`、`lazygit` 那样）。
+不占内存、启动快、全程键盘操作。
+
+### TUI 快捷键
+
+| 按键 | 作用 |
+|---|---|
+| 直接输入 | 在搜索框输入关键词（实时搜索） |
+| `Tab` | 搜索框 ↔ 结果列表 切换焦点 |
+| `↑` `↓` / `j` `k` | 上下移动选中项 |
+| `PgUp` `PgDn` `Home` `End` | 快速翻页 / 跳到首尾 |
+| `Enter` | 打开选中会话详情 |
+| `Esc` | 详情返回列表 → 清空关键词 → 退出 |
+| `Ctrl+R` | 重建索引 |
+| `u` / `a` | 只看我的提问 / 只看 AI 回答 |
+| `q` | 退出（焦点在列表时） |
 
 ### 参数
 
@@ -90,6 +117,7 @@ build\sessionsw.exe                :: 无窗口版（GUI 子系统，双击不�
 |---|---|
 | `--port <n>` | HTTP 端口，默认 8321 |
 | `--host <addr>` | 监听地址，默认 `127.0.0.1`；局域网用 `0.0.0.0` |
+| `--tui` | 终端界面模式（不启动网页服务） |
 | `--sync` | 启动前先增量扫描 |
 | `--force` | 强制全量重建索引 |
 | `--source <id>` | 只处理某个来源 |
@@ -123,14 +151,34 @@ build\sessionsw.exe                :: 无窗口版（GUI 子系统，双击不�
 | 文件 | 职责 | 行数 |
 |---|---|---|
 | `src/adapters.cpp` | 10 个 Agent 格式适配器 | 864 |
+| `src/tui.cpp` | 终端界面（TUI） | 800 |
 | `src/store.cpp` | 索引存储、增量同步、检索 | 619 |
-| `src/util.cpp` | UTF-8 / 时间 / 路径 / 文本清洗 | 568 |
-| `src/main.cpp` | 入口、命令行、HTTP 路由 | 379 |
+| `src/util.cpp` | UTF-8 / 时间 / 路径 / 终端宽度 | 700 |
+| `src/main.cpp` | 入口、命令行、HTTP 路由 | 520 |
 | `src/json.cpp` | 手写 JSON 解析器 | 341 |
 | `src/http.cpp` | WinSock2 HTTP 服务器 | 339 |
 | `web/index.html` | 前端页面 | 674 |
 
-合计约 3,000 行 C++ + 674 行前端。
+合计约 3,800 行 C++ + 674 行前端。
+
+### 测试
+
+```bat
+:: 终端宽度算法（中文/emoji 双宽字符）
+g++ -std=c++17 -o test_width.exe tests/test_width.cpp src/util.cpp -static
+test_width.exe
+
+:: TUI 渲染（列表/详情/滚动/窄终端/无结果，含溢出检测）
+g++ -std=c++17 -o test_tui.exe tests/test_tui_render.cpp src/tui.cpp src/store.cpp ^
+    src/util.cpp src/json.cpp src/adapters.cpp -static -lws2_32
+test_tui.exe build/data/sessions.idx
+```
+
+TUI 提供 `--snapshot` 自检模式，可把一帧界面渲染成纯文本，便于自动化验证：
+
+```bat
+sessions.exe --snapshot 狐表 --snapshot-size 110 30
+```
 
 ---
 

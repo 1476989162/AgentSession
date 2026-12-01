@@ -14,6 +14,7 @@
 #include "http.h"
 #include "json.h"
 #include "store.h"
+#include "tui.h"
 #include "util.h"
 
 namespace {
@@ -25,8 +26,15 @@ struct Options {
     int port = 8321;
     bool doSync = false;
     bool force = false;
+    bool tui = false;
     std::string sourceFilter;
     bool showHelp = false;
+
+    // 自检（自动化测试用）
+    bool doSnapshot = false;
+    std::string snapshotKeyword;
+    int snapshotWidth = 100;
+    int snapshotHeight = 30;
 };
 
 std::string exeDir() {
@@ -148,12 +156,14 @@ std::string loadIndexHtml() {
 #ifdef SB_HEADLESS
 // 无窗口版没有命令行，不需要帮助文本
 #else
-void printHelp() {
-    std::printf(
+void printHelp() {    std::printf(
         "会话管理器 - 多 Agent 会话统一检索\n\n"
         "用法: sessions.exe [选项]\n\n"
         "  --port <端口>       HTTP 端口，默认 8321\n"
         "  --host <地址>       监听地址，默认 127.0.0.1（局域网用 0.0.0.0）\n"
+        "  --tui               终端界面模式（不启动网页服务）\n"
+        "  --snapshot [关键词] 把一帧界面渲染成文本输出（自检用）\n"
+        "  --snapshot-size W H 自检渲染尺寸，默认 100x30\n"
         "  --sync              启动前先扫描索引\n"
         "  --force             强制全量重建索引\n"
         "  --source <id>       只处理某个来源（claude/codex/qoder/...）\n"
@@ -166,6 +176,36 @@ void printHelp() {
 
 // 日志输出：控制台版打到 stdout，无窗口版写日志文件
 void logf(const char* fmt, ...);
+
+// Windows 下 argv 是 ANSI(GBK) 编码，程序内部统一用 UTF-8。
+// 不转换的话中文关键词会查不到任何结果。
+#ifdef SB_HEADLESS
+// 无窗口版不解析命令行
+#else
+static std::string argvToUtf8(const char* a) {
+    if (!a || !*a) return std::string();
+    // 先按 UTF-8 严格解码，成功说明本来就是 UTF-8
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, a, -1, nullptr, 0);
+    std::wstring w;
+    if (n > 1) {
+        w.resize(static_cast<size_t>(n - 1));
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, a, -1, w.data(), n);
+    } else {
+        // 回退 ANSI 代码页
+        n = MultiByteToWideChar(CP_ACP, 0, a, -1, nullptr, 0);
+        if (n <= 1) return std::string(a);
+        w.resize(static_cast<size_t>(n - 1));
+        MultiByteToWideChar(CP_ACP, 0, a, -1, w.data(), n);
+    }
+    int u = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), nullptr, 0,
+                                nullptr, nullptr);
+    if (u <= 0) return std::string(a);
+    std::string out(static_cast<size_t>(u), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), out.data(), u, nullptr,
+                        nullptr);
+    return out;
+}
+#endif
 
 // 运行主循环。headless=true 时把日志写文件而不写控制台。
 static int runServer(Options opt, bool headless) {
@@ -203,6 +243,20 @@ static int runServer(Options opt, bool headless) {
     // 索引读写互斥（sync 期间阻塞查询，避免数据竞争）
     std::mutex storeMutex;
     std::atomic<bool> syncing{false};
+
+    // TUI 模式：不启动 HTTP，直接在终端里跑界面
+    if (opt.tui) {
+        return runTui(store);
+    }
+
+    // 自检：渲染一帧 TUI 到标准输出（用于自动化测试，不接管控制台）
+    if (!opt.snapshotKeyword.empty() || opt.doSnapshot) {
+        std::string text = tuiRenderSnapshot(store, opt.snapshotKeyword, opt.snapshotWidth,
+                                             opt.snapshotHeight);
+        std::fwrite(text.data(), 1, text.size(), stdout);
+        std::fflush(stdout);
+        return 0;
+    }
 
     HttpServer server;
     if (!server.listen(opt.host, opt.port, &err)) {
@@ -426,20 +480,29 @@ int main(int argc, char** argv) {
 
     Options opt;
     for (int i = 1; i < argc; ++i) {
-        std::string a = argv[i];
+        // argv 是 ANSI(GBK) 编码，转成 UTF-8 再比较/使用，否则中文参数会查不到结果
+        std::string a = argvToUtf8(argv[i]);
         if (a == "--help" || a == "-h") {
             opt.showHelp = true;
         } else if (a == "--port" && i + 1 < argc) {
             opt.port = std::atoi(argv[++i]);
         } else if (a == "--host" && i + 1 < argc) {
-            opt.host = argv[++i];
+            opt.host = argvToUtf8(argv[++i]);
         } else if (a == "--sync") {
             opt.doSync = true;
         } else if (a == "--force") {
             opt.force = true;
             opt.doSync = true;
         } else if (a == "--source" && i + 1 < argc) {
-            opt.sourceFilter = argv[++i];
+            opt.sourceFilter = argvToUtf8(argv[++i]);
+        } else if (a == "--tui") {
+            opt.tui = true;
+        } else if (a == "--snapshot") {
+            opt.doSnapshot = true;
+            if (i + 1 < argc && argv[i + 1][0] != '-') opt.snapshotKeyword = argvToUtf8(argv[++i]);
+        } else if (a == "--snapshot-size" && i + 2 < argc) {
+            opt.snapshotWidth = std::atoi(argv[++i]);
+            opt.snapshotHeight = std::atoi(argv[++i]);
         }
     }
     if (opt.showHelp) {

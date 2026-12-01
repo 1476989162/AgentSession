@@ -21,6 +21,7 @@ set(SB_COMMON
     src/adapters.cpp
     src/store.cpp
     src/http.cpp
+    src/tui.cpp
 )
 
 # ---- 目标 1：控制台版 sessions.exe ----

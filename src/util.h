@@ -30,6 +30,19 @@ std::string utf8Sanitize(std::string_view s);
 // 判断是否以合法 UTF-8 起始字节开头
 bool utf8Valid(std::string_view s);
 
+// UTF-8 <-> 宽字符（Windows 控制台输出必须用宽字符）
+std::wstring utf8ToWide(std::string_view s);
+std::string wideToUtf8(std::wstring_view w);
+
+// 终端显示宽度：CJK 汉字/全角符号算 2 格，组合符算 0 格
+int displayWidth(std::string_view s);
+// 单个码点的显示宽度（供换行算法使用）
+int codepointWidth(uint32_t cp);
+// 按显示宽度截断（不切断 UTF-8 字符，也不会留下半个双宽字符）
+std::string truncateToWidth(std::string_view s, int maxCells);
+// 按显示宽度右侧补空格，使总宽恰为 targetCells
+std::string padToWidth(std::string_view s, int targetCells);
+
 // ---- 时间 ----
 // ISO8601 / epoch 毫秒 统一转成 epoch 毫秒（UTC）
 int64_t parseTimestampMs(const std::string& raw);
